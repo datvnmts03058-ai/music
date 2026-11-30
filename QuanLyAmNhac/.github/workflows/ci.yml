@@ -1,0 +1,65 @@
+name: CI – MusicWeb tests
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "Nhóm test cần chạy"
+        type: choice
+        default: all
+        options: [ smoke, all ]
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    # Chạy khi push/PR, hoặc chạy tay với group = smoke / all
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # ---- Nhóm SMOKE: bắt buộc xanh, nếu đỏ thì workflow đỏ ----
+      - name: Run smoke tests
+        run: mvn -B -ntp test -Dgroups=smoke -Dextent.dir=target/extent-smoke
+
+      # ---- Toàn bộ test đơn vị (trừ Selenium). Test nhóm knownBug cố ý FAIL cho tới khi sửa lỗi,
+      #      nên dùng failure.ignore để vẫn sinh báo cáo; số liệu xem ở Job Summary ----
+      - name: Run full regression (not selenium)
+        if: github.event_name != 'workflow_dispatch' || inputs.group == 'all'
+        run: >
+          mvn -B -ntp test
+          -Dgroups='smoke | regression | knownBug'
+          -Dmaven.test.failure.ignore=true
+          -Dextent.dir=target/extent-full
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "### Kết quả test (Surefire)"
+            echo '```'
+            grep -h "Tests run:.*Fail" target/surefire-reports/*.txt 2>/dev/null | sed 's/ - in .*//' | sort | uniq -c || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload reports (Extent + Surefire)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports-${{ github.run_number }}
+          path: |
+            target/extent-smoke/
+            target/extent-full/
+            target/surefire-reports/
+          if-no-files-found: warn
+          retention-days: 30
