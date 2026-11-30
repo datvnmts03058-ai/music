@@ -1,0 +1,88 @@
+name: CI - MusicWeb Tests
+
+on:
+  push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  # Cho phép bấm "Run workflow" bằng tay trên GitHub, tự chọn chạy toàn bộ hay chỉ smoke
+  workflow_dispatch:
+    inputs:
+      test_group:
+        description: "Nhóm test muốn chạy"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - smoke
+
+jobs:
+  # ================== JOB 1: SMOKE ==================
+  # Luôn chạy đầu tiên trên mọi push/PR. Đây là "cổng chặn": nếu smoke đỏ,
+  # job full bên dưới sẽ không chạy nữa (tiết kiệm thời gian CI).
+  smoke:
+    name: Smoke tests (bắt buộc phải xanh)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Cài JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Chạy test nhóm smoke
+        # @Tag("smoke") trong code -> lọc bằng -Dgroups=smoke (Surefire hỗ trợ sẵn, không cần sửa pom.xml)
+        run: mvn -B test -Dgroups=smoke
+
+      - name: Upload báo cáo Surefire (smoke)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-report-smoke
+          path: target/surefire-reports/**
+          retention-days: 14
+
+  # ================== JOB 2: FULL SUITE ==================
+  # Chạy toàn bộ test (bao gồm cả @Tag("knownBug") - các test CỐ TÌNH đỏ vì bug thật
+  # của ứng dụng chưa được sửa). Vì vậy job này KHÔNG được fail build khi có test đỏ
+  # (-Dmaven.test.failure.ignore=true), chỉ dùng để sinh báo cáo đầy đủ.
+  # Bị bỏ qua nếu bạn chạy tay (workflow_dispatch) và chọn "smoke".
+  full:
+    name: Toàn bộ test suite + Extent Report
+    needs: smoke
+    if: ${{ github.event.inputs.test_group != 'smoke' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Cài JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Chạy toàn bộ test (không chặn build vì có nhiều test knownBug cố ý Failed)
+        run: mvn -B test -Dmaven.test.failure.ignore=true
+
+      - name: Upload Extent Report lên Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: extent-report
+          path: target/extent-report/**
+          retention-days: 30
+
+      - name: Upload báo cáo Surefire (đầy đủ)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-report-full
+          path: target/surefire-reports/**
+          retention-days: 14
